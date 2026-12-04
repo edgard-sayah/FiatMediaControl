@@ -33,7 +33,7 @@ class ElmProtocolTest {
         val elm = ElmProtocol(link, {}, 20)
         elm.synchronize()
         assertEquals(SilentSupport.UNSUPPORTED, elm.initialize(commands()))
-        assertFalse(link.writes.contains("ATMA\r")) // Safety decision belongs to caller.
+        assertFalse(link.writes.contains("ATMA\r")) // Monitoring is a separate, non-prompt command.
         elm.startMonitoring()
         assertEquals(listOf(" ") + commands().dropLast(1).map { "$it\r" } + listOf("ATCSM1\r", "ATMA\r"), link.writes)
         assertTrue(link.writes.contains("ATPBE00A\r"))

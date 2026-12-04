@@ -4,6 +4,7 @@ mkdir -p smoke-evidence
 adb shell getprop ro.build.version.sdk | tee smoke-evidence/api-level.txt
 test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "36"
 adb logcat -c
+bash scripts/migration-smoke.sh
 adb install -r apk/app-debug.apk | tee smoke-evidence/install.txt
 adb shell am start -W -n com.fiatmediacontrol/.ui.MainActivity | tee smoke-evidence/launch.txt
 sleep 4

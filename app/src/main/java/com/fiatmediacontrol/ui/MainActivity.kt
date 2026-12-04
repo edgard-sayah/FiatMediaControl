@@ -3,7 +3,6 @@ package com.fiatmediacontrol.ui
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.*
@@ -19,6 +18,7 @@ import com.fiatmediacontrol.core.*
 import com.fiatmediacontrol.data.*
 import com.fiatmediacontrol.media.NativeMediaController
 import com.fiatmediacontrol.service.MediaControlService
+import com.fiatmediacontrol.bluetooth.TriggerAuthorization
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -40,10 +40,10 @@ class MainActivity : Activity() {
     private var counts: TextView? = null
     private var mediaStatus: TextView? = null
     private var connect: Button? = null
-    private var acknowledge: Button? = null
     private var logText: TextView? = null
     private var adapterSpinner: Spinner? = null
     private var pendingExport = ""
+    private var automationStatus: TextView? = null
     private val refresh = object : Runnable {
         override fun run() { updateStatus(); handler.postDelayed(this, 500) }
     }
@@ -107,7 +107,8 @@ class MainActivity : Activity() {
 
     private fun render() {
         status = null; canStatus = null; safety = null; last = null; counts = null
-        connect = null; acknowledge = null; mediaStatus = null; logText = null; adapterSpinner = null
+        connect = null; mediaStatus = null; logText = null; adapterSpinner = null
+        automationStatus = null
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(bg)
             setPadding(dp(20), dp(12), dp(20), dp(8))
@@ -151,7 +152,9 @@ class MainActivity : Activity() {
         }
         box(content, "Adapter safety").apply {
             safety = label("", 14f, Color.rgb(255, 203, 123)).also { addView(it) }
-            acknowledge = button("Review monitoring safety") { safetyDialog() }.also { addView(it) }
+        }
+        box(content, "Automatic connection").apply {
+            automationStatus = label("", 14f, muted).also { addView(it) }
         }
         box(content, "Live input").apply {
             last = label("", 15f).also { it.typeface = Typeface.MONOSPACE; it.setTextIsSelectable(true); addView(it) }
@@ -178,14 +181,17 @@ class MainActivity : Activity() {
             val adapter = getSystemService(BluetoothManager::class.java).adapter
             val devices = adapter?.bondedDevices.orEmpty().filter { it.type != BluetoothDevice.DEVICE_TYPE_LE }
                 .sortedBy { it.name ?: it.address }
-            val labels = listOf("Select a paired adapter…") + devices.map { "${it.name ?: "Bluetooth device"} · ${it.address}" }
+            val choices = mutableListOf("" to "Select a paired adapter…")
+            devices.forEach { choices.add(it.address to "${it.name ?: "Bluetooth device"} · ${it.address}") }
+            if (prefs.adapter.isNotBlank() && choices.none { it.first == prefs.adapter })
+                choices.add(prefs.adapter to "Saved adapter · ${prefs.adapter}")
             view.onItemSelectedListener = null
-            view.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
-            view.setSelection(devices.indexOfFirst { it.address == prefs.adapter } + 1)
+            view.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, choices.map { it.second })
+            view.setSelection(choices.indexOfFirst { it.first == prefs.adapter }.coerceAtLeast(0))
             view.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onNothingSelected(parent: AdapterView<*>?) = Unit
                 override fun onItemSelected(parent: AdapterView<*>?, selected: View?, position: Int, id: Long) {
-                    if (!AppState.value.running) prefs.adapter = if (position > 0) devices[position - 1].address else ""
+                    if (!AppState.value.running) prefs.adapter = choices[position].first
                 }
             }
         } catch (e: RuntimeException) { toast("Cannot list paired devices: ${e.message}") }
@@ -214,13 +220,17 @@ class MainActivity : Activity() {
             toast(if (hasBluetoothPermission()) "Select OBDII, then connect" else "Allow Nearby devices in app settings to connect")
         } else if (requestCode == 11) toggleConnection()
     }
-    private fun safetyDialog() {
-        AlertDialog.Builder(this).setTitle("Silent monitoring is unverified")
-            .setMessage("${AppState.value.safety}\n\nSoftware cannot prove this clone is electrically silent. It could still acknowledge or disturb the CAN bus. The app sends no CAN frames or diagnostic requests.\n\nProceed only while parked, with the confirmed yellow adapter and 50 kbps configuration. This acknowledgment lasts for this session, including automatic reconnects. Disconnect revokes it.")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Start unverified monitoring") { _, _ ->
-                startService(Intent(this, MediaControlService::class.java).setAction(MediaControlService.ACKNOWLEDGE))
-            }.show()
+    @SuppressLint("MissingPermission")
+    private fun triggerChoices(): List<Pair<String, String>> {
+        val choices = mutableListOf("" to "Disabled")
+        if (hasBluetoothPermission()) runCatching {
+            getSystemService(BluetoothManager::class.java).adapter?.bondedDevices.orEmpty()
+                .filter { it.type != BluetoothDevice.DEVICE_TYPE_LE }.sortedBy { it.name ?: it.address }
+                .forEach { choices.add(it.address to "${it.name ?: "Bluetooth device"} · ${it.address}") }
+        }
+        if (prefs.triggerDevice.isNotBlank() && choices.none { it.first == prefs.triggerDevice })
+            choices.add(prefs.triggerDevice to "Saved trigger · ${prefs.triggerDevice} (not currently listed)")
+        return choices
     }
 
     private fun settings() {
@@ -231,6 +241,23 @@ class MainActivity : Activity() {
         val insecure = toggle(connection, "Insecure RFCOMM (clone compatibility)", prefs.insecure)
         connection.addView(label("Try insecure SPP if a paired clone fails to connect. Audio routing remains managed by Android. Background mode uses a foreground notification and a CPU wake lock while connected.", 13f, muted))
         val logging = toggle(connection, "Diagnostic logging", prefs.logging)
+        val automatic = box(content, "Bluetooth trigger")
+        val choices = triggerChoices()
+        automatic.addView(label("Auto-connect trigger device", 14f, muted))
+        val trigger = spinner(choices.map { it.second }).also {
+            it.setSelection(choices.indexOfFirst { choice -> choice.first == prefs.triggerDevice }.coerceAtLeast(0))
+            automatic.addView(it)
+        }
+        val stopOnLoss = toggle(automatic, "Disconnect ELM when trigger disconnects", prefs.stopOnTriggerLoss)
+        automatic.addView(label("Choose D300 or another paired Classic device, different from the ELM. Save settings, then authorize background triggering once through Android. Background operation must be enabled. Force-stop and OEM restrictions can prevent events; the app reports blocked starts instead of retrying in a loop.", 13f, muted))
+        automatic.addView(button("Authorize background trigger") {
+            if (!hasBluetoothPermission()) { requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 10); return@button }
+            val selected = choices[trigger.selectedItemPosition].first
+            if (selected.isBlank() || selected != prefs.triggerDevice) { toast("Select a trigger and save settings first"); return@button }
+            try { TriggerAuthorization.request(this, selected) { prefs.automationStatus(it); toast(it); updateStatus() } }
+            catch (e: RuntimeException) { toast("Authorization unavailable: ${e.message}") }
+        })
+        automationStatus = label("", 13f, muted).also { automatic.addView(it) }
         val repetition = box(content, "Volume repetition")
         val repeat = toggle(repetition, "Repeat volume while held", prefs.repeat)
         val delay = input(repetition, "Initial delay (ms, 200–2000)", prefs.delay.toString())
@@ -261,11 +288,21 @@ class MainActivity : Activity() {
                 val delayValue = delay.text.toString().toIntOrNull() ?: 0
                 val intervalValue = interval.text.toString().toIntOrNull() ?: 0
                 require(delayValue in 200..2000 && intervalValue in 80..1000) { "Repeat values are outside the displayed ranges" }
+                val selectedTrigger = choices[trigger.selectedItemPosition].first
+                require(selectedTrigger.isBlank() || !selectedTrigger.equals(prefs.adapter, true)) { "Trigger device must be different from the ELM adapter" }
+                require(selectedTrigger.isBlank() || background.isChecked) { "Enable background operation to use a Bluetooth trigger" }
+                if (selectedTrigger != prefs.triggerDevice) {
+                    runCatching { TriggerAuthorization.revoke(this, prefs.triggerDevice) }
+                        .onFailure { Diagnostics.add("TRIGGER", "Old companion association removal failed: ${it.message}") }
+                    prefs.saveTriggerState(TriggerState())
+                    prefs.automationStatus(if (selectedTrigger.isBlank()) "Automatic connection is off" else "Trigger saved; authorize background triggering, then reconnect the trigger")
+                }
                 prefs.store.edit().apply {
                     putBoolean("reconnect", reconnect.isChecked); putBoolean("background", background.isChecked)
                     putBoolean("insecure", insecure.isChecked); putBoolean("logging", logging.isChecked)
                     putBoolean("repeat", repeat.isChecked); putInt("delay", delayValue); putInt("interval", intervalValue)
                     putString("filter", id); putString("commands", updated)
+                    putString("trigger_device", selectedTrigger); putBoolean("stop_on_trigger_loss", stopOnLoss.isChecked)
                     mappingViews.forEach { (key, value) -> putString("map_${key.name}", MediaAction.entries[value.selectedItemPosition].name) }
                 }.apply()
                 Diagnostics.enabled = logging.isChecked
@@ -276,8 +313,8 @@ class MainActivity : Activity() {
 
     private fun diagnosticReport(): String {
         val state = AppState.value
-        return "Fiat Media Control 1.0.0\nAndroid API ${Build.VERSION.SDK_INT}\n" +
-            "${state.bluetooth}\n${state.can}\n${state.safety}\nFrames=${state.frames}; errors=${state.errors}\n\n" + Diagnostics.text()
+        return "Fiat Media Control 1.1.0\nAndroid API ${Build.VERSION.SDK_INT}\n" +
+            "${state.bluetooth}\n${state.can}\n${state.safety}\n${prefs.automationStatus}\nFrames=${state.frames}; errors=${state.errors}\n\n" + Diagnostics.text()
     }
     private fun diagnostics() {
         box(content, "Session diagnostics").apply {
@@ -298,6 +335,10 @@ class MainActivity : Activity() {
     @Deprecated("Platform callback retained to avoid an AndroidX dependency")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == TriggerAuthorization.REQUEST) {
+            prefs.automationStatus(if (TriggerAuthorization.authorized(this, prefs.triggerDevice)) "Background trigger authorized; reconnect the trigger to test" else "Background trigger authorization was not completed")
+            updateStatus()
+        }
         if (requestCode == 20 && resultCode == RESULT_OK) {
             try {
                 val uri = data?.data ?: return
@@ -311,8 +352,8 @@ class MainActivity : Activity() {
         val s = AppState.value
         status?.text = s.bluetooth
         canStatus?.text = s.can
-        safety?.text = s.safety
-        acknowledge?.visibility = if (s.awaitingSafety) View.VISIBLE else View.GONE
+        safety?.text = "${s.safety}\nUnverified adapters are intended for parked testing. Permanent driving use requires electrically compatible listen-only hardware."
+        automationStatus?.text = "${prefs.automationStatus}\n${if (prefs.triggerDevice.isBlank()) "No trigger selected" else "Trigger: ${prefs.triggerDevice} · authorization: ${TriggerAuthorization.authorized(this, prefs.triggerDevice)}"}"
         connect?.text = if (s.running) "Disconnect" else if (!hasBluetoothPermission()) "Allow Nearby devices" else "Connect"
         adapterSpinner?.isEnabled = !s.running
         last?.text = "${s.lastFrame}\n\n${s.lastButton}"

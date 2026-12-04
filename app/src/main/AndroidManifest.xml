@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.REQUEST_COMPANION_START_FOREGROUND_SERVICES_FROM_BACKGROUND" />
+    <uses-feature android:name="android.software.companion_device_setup" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <application android:label="Fiat Media Control" android:icon="@drawable/ic_fiat"
         android:theme="@style/AppTheme" android:allowBackup="false" android:supportsRtl="true">
@@ -17,5 +19,11 @@
         </activity>
         <service android:name=".service.MediaControlService" android:exported="false"
             android:foregroundServiceType="connectedDevice" android:stopWithTask="false" />
+        <receiver android:name=".bluetooth.TriggerReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

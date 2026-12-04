@@ -7,50 +7,66 @@ import android.content.pm.ServiceInfo
 import android.os.*
 import com.fiatmediacontrol.R
 import com.fiatmediacontrol.bluetooth.BluetoothTransport
+import com.fiatmediacontrol.bluetooth.TriggerReceiver
 import com.fiatmediacontrol.core.*
 import com.fiatmediacontrol.data.*
 import com.fiatmediacontrol.media.NativeMediaController
 import com.fiatmediacontrol.ui.MainActivity
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MediaControlService : Service() {
     companion object {
         const val CONNECT = "connect"
         const val DISCONNECT = "disconnect"
-        const val ACKNOWLEDGE = "acknowledge"
+        const val AUTO_CONNECT = "auto_connect"
+        // Covers a new Service instance arriving while a stopped instance closes its socket.
+        private val sessionOwned = AtomicBoolean(false)
     }
     @Volatile private var running = false
-    @Volatile private var acknowledged = false
     @Volatile private var transport: BluetoothTransport? = null
     private var worker: Thread? = null
     private val main = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
+    private var activeAdapter = ""
+    private var ownsSession = false
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            DISCONNECT -> { requestStop(); stopSelf() }
-            ACKNOWLEDGE -> {
-                if (running && AppState.value.awaitingSafety) {
-                    acknowledged = true
-                    Diagnostics.add("SAFETY", "User accepted unverified silent monitoring for this connection session")
-                }
-            }
-            CONNECT -> if (!running) {
+            DISCONNECT -> { Preferences(this).suppressTrigger(); requestStop(); stopSelf() }
+            CONNECT, AUTO_CONNECT -> {
+                // startForeground must acknowledge every startForegroundService, even stale ones.
                 try {
                     showForeground()
+                    val prefs = Preferences(this)
+                    if (intent.action == AUTO_CONNECT && (!prefs.background ||
+                        intent.getStringExtra("trigger") != prefs.triggerDevice ||
+                        !TriggerPolicy.canConsume(prefs.triggerState(), intent.getLongExtra("generation", -1)))) {
+                        if (!running) stopSelf()
+                        return START_NOT_STICKY
+                    }
+                    if (running || worker != null) return START_NOT_STICKY
+                    if (!sessionOwned.compareAndSet(false, true)) {
+                        Diagnostics.add("SERVICE", "Previous session still closing; duplicate start ignored")
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
+                    ownsSession = true
+                    activeAdapter = prefs.adapter
                     running = true
-                    acknowledged = false
                     AppState.update { it.copy(running = true, frames = 0, errors = 0, lastFrame = "—", lastButton = "—") }
                     worker = Thread({ runConnection() }, "Fiat-ELM-session").also { it.start() }
                 } catch (e: RuntimeException) {
+                    if (ownsSession && worker?.isAlive != true) { sessionOwned.set(false); ownsSession = false }
                     AppState.error("SERVICE", "Cannot start foreground service: ${e.message}")
+                    if (intent.action == AUTO_CONNECT) TriggerReceiver.notifyBlocked(this, "Automatic service start failed: ${e.javaClass.simpleName}. Open the app to connect.")
                     AppState.update { it.copy(running = false, bluetooth = "Service start failed") }
                     stopSelf()
                 }
             }
         }
-        // Do not restart an acknowledged monitoring session after Android kills the process.
+        // Process death does not invent a new Bluetooth connection edge.
         return START_NOT_STICKY
     }
 
@@ -61,7 +77,7 @@ class MediaControlService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, MediaControlService::class.java).setAction(DISCONNECT), PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, "monitor")
             .setSmallIcon(R.drawable.ic_fiat).setContentTitle("Fiat Media Control")
-            .setContentText("Adapter session active • tap for status and safety check")
+            .setContentText("Adapter session active • tap for status")
             .setContentIntent(open).setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Disconnect", stop).build()).build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
@@ -76,7 +92,7 @@ class MediaControlService : Service() {
             val commands = CommandPolicy.startup(prefs.commands, prefs.filter)
             val adapter = getSystemService(BluetoothManager::class.java).adapter
                 ?: throw IllegalStateException("This device has no Bluetooth adapter")
-            require(prefs.adapter.isNotEmpty()) { "Choose a paired Bluetooth adapter first" }
+            require(activeAdapter.isNotEmpty()) { "Choose a paired Bluetooth adapter first" }
             while (running) {
                 val link = BluetoothTransport()
                 transport = link
@@ -84,9 +100,9 @@ class MediaControlService : Service() {
                 var phase = "BLUETOOTH"
                 var retry = false
                 try {
-                    AppState.update { it.copy(bluetooth = "Connecting (12 s timeout)…", can = "Not monitoring", awaitingSafety = false) }
+                    AppState.update { it.copy(bluetooth = "Connecting (12 s timeout)…", can = "Not monitoring") }
                     Diagnostics.add("BLUETOOTH", "Connecting using ${if (prefs.insecure) "insecure" else "secure"} standard SPP")
-                    link.connect(adapter, prefs.adapter, prefs.insecure)
+                    link.connect(adapter, activeAdapter, prefs.insecure)
                     holdCpu()
                     AppState.update { it.copy(bluetooth = "Connected · SPP", can = "Initializing ELM…") }
                     phase = "ELM"
@@ -98,11 +114,9 @@ class MediaControlService : Service() {
                         SilentSupport.REPORTED_ONLY -> "ATCSM1 reported OK. Electrical silence is still unverified on a clone."
                     }
                     Diagnostics.add("SAFETY", safety)
-                    AppState.update { it.copy(safety = safety, can = "Waiting for safety acknowledgment", awaitingSafety = !acknowledged) }
-                    while (running && !acknowledged) Thread.sleep(100)
+                    AppState.update { it.copy(safety = safety) }
                     if (!running) break
-                    holdCpu()
-                    AppState.update { it.copy(awaitingSafety = false, can = "Monitoring · waiting for first frame") }
+                    AppState.update { it.copy(can = "Monitoring · waiting for first frame") }
                     elm.startMonitoring()
                     phase = "CAN"
                     attempt = 0
@@ -112,7 +126,7 @@ class MediaControlService : Service() {
                         AppState.error(phase, e.message ?: e.javaClass.simpleName)
                         // Protocol faults must be reviewed. Only physical transport failures reconnect.
                         retry = e is IOException && e !is ElmFailure && prefs.reconnect
-                        AppState.update { it.copy(can = "$phase failure: ${e.message}", awaitingSafety = false) }
+                        AppState.update { it.copy(can = "$phase failure: ${e.message}") }
                     }
                 } finally {
                     runCatching { elm?.stopMonitoring() }.onFailure { Diagnostics.add("ELM", "Stop not confirmed: ${it.message}") }
@@ -133,9 +147,14 @@ class MediaControlService : Service() {
         } finally {
             running = false
             releaseCpu()
-            AppState.update { it.copy(running = false, bluetooth = "Disconnected", awaitingSafety = false,
+            AppState.update { it.copy(running = false, bluetooth = "Disconnected",
                 can = if (it.can.startsWith("Monitoring") || it.can.startsWith("Waiting")) "Stopped" else it.can) }
-            main.post { stopSelf() }
+            main.post {
+                worker = null
+                stopSelf()
+                sessionOwned.set(false)
+                ownsSession = false
+            }
         }
     }
 
