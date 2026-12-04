@@ -5,6 +5,7 @@ plugins {
 android {
     namespace = "com.fiatmediacontrol"
     compileSdk = 36
+    System.getenv("FIAT_DEBUG_KEYSTORE")?.let { signingConfigs.getByName("debug").storeFile = file(it) }
     defaultConfig {
         applicationId = "com.fiatmediacontrol"
         minSdk = 26

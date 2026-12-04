@@ -348,17 +348,20 @@ class MainActivity : Activity() {
             } catch (e: Exception) { toast("Export failed: ${e.message}") }
         }
     }
+    private fun TextView?.showText(value: String) {
+        if (this != null && text.toString() != value) text = value
+    }
     private fun updateStatus() {
         val s = AppState.value
-        status?.text = s.bluetooth
-        canStatus?.text = s.can
-        safety?.text = "${s.safety}\nUnverified adapters are intended for parked testing. Permanent driving use requires electrically compatible listen-only hardware."
-        automationStatus?.text = "${prefs.automationStatus}\n${if (prefs.triggerDevice.isBlank()) "No trigger selected" else "Trigger: ${prefs.triggerDevice} · authorization: ${TriggerAuthorization.authorized(this, prefs.triggerDevice)}"}"
-        connect?.text = if (s.running) "Disconnect" else if (!hasBluetoothPermission()) "Allow Nearby devices" else "Connect"
+        status.showText(s.bluetooth)
+        canStatus.showText(s.can)
+        safety.showText("${s.safety}\nUnverified adapters are intended for parked testing. Permanent driving use requires electrically compatible listen-only hardware.")
+        automationStatus.showText("${prefs.automationStatus}\n${if (prefs.triggerDevice.isBlank()) "No trigger selected" else "Trigger: ${prefs.triggerDevice} · authorization: ${TriggerAuthorization.authorized(this, prefs.triggerDevice)}"}")
+        connect.showText(if (s.running) "Disconnect" else if (!hasBluetoothPermission()) "Allow Nearby devices" else "Connect")
         adapterSpinner?.isEnabled = !s.running
-        last?.text = "${s.lastFrame}\n\n${s.lastButton}"
-        counts?.text = "${s.frames} frames received    •    ${s.errors} errors"
-        mediaStatus?.text = s.media
+        last.showText("${s.lastFrame}\n\n${s.lastButton}")
+        counts.showText("${s.frames} frames received    •    ${s.errors} errors")
+        mediaStatus.showText(s.media)
         logText?.let {
             // Display a recent window; copy/export includes the full bounded log.
             val log = diagnosticReport().lines().takeLast(150).joinToString("\n")

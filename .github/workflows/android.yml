@@ -32,8 +32,13 @@ jobs:
           mkdir -p "$HOME/.android"
           printf '%s' "$ANDROID_DEBUG_KEYSTORE" | base64 --decode > "$HOME/.android/debug.keystore"
           chmod 600 "$HOME/.android/debug.keystore"
+          echo "FIAT_DEBUG_KEYSTORE=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
       - name: Test, lint and build debug APK
         run: bash ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - name: Verify stable debug signature
+        if: github.event_name != 'pull_request'
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -F 'Signer #1 certificate SHA-256 digest: 7051396b4521c1694fb5bee181444267399a1d0d8a9ca7c8fdb572723c508243'
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v4
         with:
