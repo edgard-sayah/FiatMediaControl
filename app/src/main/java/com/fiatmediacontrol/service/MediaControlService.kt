@@ -101,6 +101,7 @@ class MediaControlService : Service() {
                     AppState.update { it.copy(safety = safety, can = "Waiting for safety acknowledgment", awaitingSafety = !acknowledged) }
                     while (running && !acknowledged) Thread.sleep(100)
                     if (!running) break
+                    holdCpu()
                     AppState.update { it.copy(awaitingSafety = false, can = "Monitoring · waiting for first frame") }
                     elm.startMonitoring()
                     phase = "CAN"

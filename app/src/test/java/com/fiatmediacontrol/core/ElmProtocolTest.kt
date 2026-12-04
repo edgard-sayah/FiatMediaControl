@@ -5,11 +5,13 @@ import org.junit.Test
 import java.util.ArrayDeque
 
 class ElmProtocolTest {
-    private class FakeLink(val silent: String = "?", val failCommand: String = "", val missingPrompt: Boolean = false) : ElmLink {
+    private class FakeLink(val silent: String = "?", val failCommand: String = "", val missingPrompt: Boolean = false,
+                           val initiallyIdle: Boolean = false) : ElmLink {
         val writes = mutableListOf<String>()
         val tokens = ArrayDeque<SerialToken>()
         override fun writeAscii(text: String) {
             writes.add(text)
+            if (initiallyIdle && text == " " && writes.size == 1) return
             val command = text.trim()
             if (command == "ATMA") return
             val response = when {
@@ -54,6 +56,13 @@ class ElmProtocolTest {
         val elm = ElmProtocol(link, {}, 10)
         assertThrows(ElmFailure::class.java) { elm.synchronize() }
         assertEquals(listOf(" ", "ATI\r"), link.writes)
+    }
+    @Test fun idleAdapterSynchronizesWithLocalIdentityQuery() {
+        val link = FakeLink(initiallyIdle = true)
+        val elm = ElmProtocol(link, {}, 10)
+        elm.synchronize()
+        assertEquals(listOf(" ", "ATI\r"), link.writes)
+        assertEquals(SilentSupport.UNSUPPORTED, elm.initialize(commands()))
     }
     @Test fun cannotBlindlyWriteDuringMonitoring() {
         val link = FakeLink()
