@@ -1,0 +1,2 @@
+# Preserve archived bytes and checksums across Windows/Linux checkouts.
+v*/** -text

@@ -1,5 +1,35 @@
 # Fiat Media Control
 
+## Permanent local project and preserved release
+
+The permanent source of truth for future development is this complete local Git working directory:
+
+```text
+C:\Users\edgar\Documents\Codex\2026-12-04\build-fiat-media-control-android-application
+```
+
+The remote mirror is [edgard-sayah/FiatMediaControl](https://github.com/edgard-sayah/FiatMediaControl). Reopen this directory in a new Codex session and read [AGENTS.md](AGENTS.md) first. Source, resources, tests, Gradle wrapper/configuration, CI and scripts are preserved here. Generated build caches and machine-specific SDK settings are intentionally ignored by Git.
+
+**Latest working release: v1.1.0, version code 2.** The exact validated debug-signed [APK](releases/v1.1.0/FiatMediaControl-v1.1.0-debug.apk) is preserved in `releases/v1.1.0/`, together with [checksums](releases/v1.1.0/SHA256SUMS.txt), [provenance](releases/v1.1.0/release.json), an upgrade helper and [offline verification reports](releases/v1.1.0/validation.zip). This copy is independent of Actions artifact retention. It came from source commit `293b22da704520725144632e9494ee38fb7cad79` and [successful workflow 47329896043](https://github.com/edgard-sayah/FiatMediaControl/actions/runs/47329896043); the later documentation commit does not imply a new build.
+
+APK SHA256: `77e0704e1a03c1299d51a6f8a2ebd4601ebfaf29b5f91bb2ce704890a2820fca`.
+
+| Documentation | Contents |
+|---|---|
+| [README.md](README.md) | Overview, installation, permissions, prerequisites and build instructions |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Implemented layers, lifecycle, automation and preference contract |
+| [FIAT_CAN_PROTOCOL.md](FIAT_CAN_PROTOCOL.md) | Confirmed commands, CAN findings, mappings and evidence boundaries |
+| [DEVELOPMENT_HISTORY.md](DEVELOPMENT_HISTORY.md) | Experiments, failed approaches, fixes and acceptance history |
+| [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Connection, CAN, media, Android and upgrade diagnosis |
+| [CHANGELOG.md](CHANGELOG.md) | Released versions and documentation preservation |
+| [ROADMAP.md](ROADMAP.md) | Prioritized future work; no implied authorization to implement it |
+| [HARDWARE.md](HARDWARE.md) | Current installation and untested hardware alternatives |
+| [AGENTS.md](AGENTS.md) | Instructions and non-regression rules for future sessions |
+
+All nine documents are at the project root. [Release notes](releases/README.md) explain archive verification and provenance. The owner reports the application works; the preserved automated evidence covers 46 passing JVM tests, lint, signature verification, Android 16 emulator installation/launch, signing-key migration and a normal update. It does not certify physical electrical behavior or every player/trigger scenario.
+
+## Overview
+
 Native Android steering-wheel media controls for a **2013 US Fiat 500 1.4 MultiAir**, a Bluetooth Classic ELM327 clone, and the yellow Fiat adapter routing body CAN to pins 1/9. Kotlin, Android 8–16 (minimum API 26, target/compile API 36), no root, Tasker, paid plugin, network permission, or runtime library dependencies beyond Kotlin.
 
 ## Download and install
@@ -129,6 +159,25 @@ Requirements: Java 17, Android SDK platform 36, build tools 35.0.0, and accepted
 ```
 
 Output: `app/build/outputs/apk/debug/app-debug.apk`.
+
+### Rebuild on this Windows computer with the existing signing identity
+
+The installed toolchain is Android Studio JBR at `C:\Program Files\Android\Android Studio\jbr` (Java 17), SDK at `C:\Users\edgar\AppData\Local\Android\Sdk`, and the matching debug key is backed up locally at `.local-signing/debug.keystore`. That folder is **ignored and must never be committed or printed**. A Git clone alone does not contain this private key. Preserve it in a private backup when moving computers. `local.properties` already identifies this SDK and remains local.
+
+Run from the project root:
+
+```powershell
+$env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+$env:FIAT_DEBUG_KEYSTORE = (Resolve-Path '.local-signing/debug.keystore').Path
+.\gradlew.bat --no-daemon testDebugUnitTest lintDebug assembleDebug
+Get-FileHash app/build/outputs/apk/debug/app-debug.apk -Algorithm SHA256
+& "$env:ANDROID_HOME\build-tools\35.0.0\apksigner.bat" verify --print-certs app/build/outputs/apk/debug/app-debug.apk
+```
+
+The expected **signer certificate** SHA256 is `7051396b4521c1694fb5bee181444267399a1d0d8a9ca7c8fdb572723c508243`, distinct from the APK file hash. Never overwrite the archived v1.1.0 APK with a rebuild, which may have different bytes. On another OS, set Java/SDK paths and `FIAT_DEBUG_KEYSTORE` to the privately transferred matching key before invoking the wrapper; without it, a default debug key may produce an incompatible update. Initial dependency/tool downloads require network access; application runtime does not.
+
+For the archived upgrade helper on this computer, pass `-Adb "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"` if ADB is not on PATH. Phone preference backups are private local data and ignored by Git. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) before any signing-key migration.
 
 [GitHub Actions](https://github.com/edgard-sayah/FiatMediaControl/actions/workflows/android.yml) sets up Java, SDK and Gradle, runs unit tests and Android lint, builds `assembleDebug`, and uploads the APK and reports. A dependent job installs and launches that exact APK on an **Android 16/API 36 emulator**, verifies a running process and visible main screen without fatal exceptions, and uploads screenshots/logs. This validates basic Android 16 installation/startup, not Bluetooth, phone, music-player, background, or vehicle behavior.
 
