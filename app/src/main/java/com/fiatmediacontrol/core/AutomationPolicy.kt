@@ -27,4 +27,3 @@ object TriggerPolicy {
     fun canConsume(state: TriggerState, generation: Long) =
         state.connected && !state.suppressed && state.generation == generation
 }
-

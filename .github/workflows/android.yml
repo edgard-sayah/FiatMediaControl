@@ -65,7 +65,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Install signing tools for migration test
-        run: sdkmanager 'build-tools;35.0.0'
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ''build-tools;35.0.0'''
       - uses: actions/download-artifact@v4
         with:
           name: FiatMediaControl-debug
